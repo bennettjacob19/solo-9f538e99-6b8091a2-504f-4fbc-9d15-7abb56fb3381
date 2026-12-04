@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>VXLAN 叶交换机 ARP 代答演练</title>
+  <title>VXLAN 叶交换机 ARP 代答 / 核查演练</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
 <header>
-  <h1>VXLAN 叶交换机 ARP 代答演练台</h1>
-  <div class="sub">两个 VNI（{{ vnis|join(' / ') }}）· 每 VNI 独立绑定表与广播计数 · 同地址并发查询合并为一次广播探测</div>
+  <h1>VXLAN 叶交换机 ARP 代答 / IP 冲突核查演练台</h1>
+  <div class="sub">两个 VNI（{{ vnis|join(' / ') }}）· 每 VNI 独立绑定表与广播计数 · 普通查询合并广播 · ARP 核查强制泛洪并收集本 VNI 回包 MAC</div>
   <button id="btn-reset" class="danger">重置演练环境</button>
 </header>
 
@@ -24,19 +24,48 @@
         <label>绑定通告送达延迟
           <input name="ad_delay_ms" type="number" min="0" max="10000" required>
         </label>
-        <label>广播应答送达延迟
+        <label>广播应答送达延迟（真实主机）
           <input name="reply_delay_ms" type="number" min="0" max="10000" required>
         </label>
         <label>广播抑制窗口（等通告的时间）
           <input name="holdoff_ms" type="number" min="0" max="10000" required>
         </label>
+        <label>样例主机回包延迟（默认）
+          <input name="audit_reply_delay_ms" type="number" min="0" max="10000" required>
+        </label>
+        <label>ARP 核查默认时限
+          <input name="audit_timeout_ms" type="number" min="1" max="10000" required>
+        </label>
         <button type="submit">应用设置</button>
       </form>
-      <p class="hint">抑制窗口内收到有效通告则不发广播、直接代答；窗口结束才泛洪一次 ARP 广播。</p>
+      <p class="hint">抑制窗口内收到有效通告则不发广播、直接代答；核查不受抑制窗口影响（单独发起立即广播，与普通探测共用时等那一次广播）。</p>
     </div>
 
     <div class="card">
-      <h2>② 内网 IP 改绑到新主机</h2>
+      <h2>② 样例主机（疑似误用同 IP 的第二台主机）</h2>
+      <form id="form-audit-host" class="form-grid">
+        <label>所在 VNI / 内置地址（固定）
+          <input id="audit-host-loc" disabled>
+        </label>
+        <label>MAC（与真实主机不同）
+          <input name="mac" id="audit-host-mac" placeholder="02:00:0a:00:0a:cc" required>
+        </label>
+        <label>本次回包延迟（毫秒，单独设置）
+          <input name="reply_delay_ms" type="number" min="0" max="10000" placeholder="留空不改">
+        </label>
+        <label>接入状态
+          <select name="attached" id="audit-host-attached">
+            <option value="true">接入（广播发出时会回包）</option>
+            <option value="false">断开（广播发出时不回包）</option>
+          </select>
+        </label>
+        <button type="submit">应用样例主机设置</button>
+      </form>
+      <p class="hint">是否回包以<strong>广播发出那一刻</strong>的接入状态为准：广播在途时接入/断开不会改变本次回包安排，只影响下一次广播。样例主机的应答只用于核查，不写绑定表、不代答普通查询。</p>
+    </div>
+
+    <div class="card">
+      <h2>③ 内网 IP 改绑到新主机</h2>
       <form id="form-rebind" class="form-grid">
         <label>VNI
           <select name="vni" class="vni-select"></select>
@@ -53,7 +82,7 @@
     </div>
 
     <div class="card">
-      <h2>③ 注入无偿 ARP 通告（GARP，验证广播前代答）</h2>
+      <h2>④ 注入无偿 ARP 通告（GARP，验证广播前代答）</h2>
       <form id="form-ad" class="form-grid">
         <label>VNI
           <select name="vni" class="vni-select"></select>
@@ -69,11 +98,11 @@
         </label>
         <button type="submit">注入通告（按通告延迟送达）</button>
       </form>
-      <p class="hint">在查询的抑制窗口内送达的有效通告会让叶交换机取消广播、直接代答。</p>
+      <p class="hint">在查询的抑制窗口内送达的有效通告会让叶交换机取消广播、直接代答；若同时有核查在等，核查的广播仍会照常发出。</p>
     </div>
 
     <div class="card">
-      <h2>④ 发起 ARP 查询</h2>
+      <h2>⑤ 发起 ARP 查询（普通代答路径）</h2>
       <form id="form-query" class="form-grid">
         <label>VNI
           <select name="vni" class="vni-select"></select>
@@ -91,26 +120,48 @@
         <button type="submit">发送查询</button>
       </form>
     </div>
+
+    <div class="card highlight">
+      <h2>⑥ 发起 ARP 核查（怀疑两台主机误用同一 IP）</h2>
+      <form id="form-audit" class="form-grid">
+        <label>VNI
+          <select name="vni" class="vni-select"></select>
+        </label>
+        <label>目标 IP（可手填；即使表内已有绑定也强制广播）
+          <input name="ip" list="ip-list" placeholder="10.0.10.42" required>
+        </label>
+        <label>核查时限（留空用默认）
+          <input name="timeout_ms" type="number" min="1" max="10000" placeholder="默认">
+        </label>
+        <label>本次样例主机回包延迟（留空用样例主机设置）
+          <input name="sample_delay_ms" type="number" min="0" max="10000" placeholder="默认">
+        </label>
+        <button type="submit">发起核查（阻塞至时限结束）</button>
+      </form>
+      <p class="hint">核查从发起时计时并跑满时限；只列本 VNI 这次广播在时限内实收的 MAC：两个不同 MAC 报<strong>冲突</strong>，一个或零个如实展示。与同 VNI 同 IP 尚未发出广播的普通探测共用一次广播；核查结果不写绑定表。</p>
+    </div>
   </section>
 
   <section class="grid">
     {% for vni in vnis %}
     <div class="card vni-card" data-vni="{{ vni }}">
       <h2>VNI {{ vni }} 叶交换机状态</h2>
-      <div class="stat-row">
+      <div class="stat-row stat-row-6">
         <div><b class="stat broadcasts">-</b><span>ARP 广播次数</span></div>
         <div><b class="stat proxied">-</b><span>代答次数</span></div>
         <div><b class="stat timeouts">-</b><span>超时次数</span></div>
         <div><b class="stat stale">-</b><span>丢弃旧报文</span></div>
+        <div><b class="stat audits">-</b><span>核查次数</span></div>
+        <div><b class="stat conflicts">-</b><span>核查冲突</span></div>
       </div>
-      <h3>本地绑定表（仅本 VNI 可查）</h3>
+      <h3>本地绑定表（仅本 VNI 可查；核查不写此表）</h3>
       <table class="bind-table">
         <thead><tr><th>IP</th><th>MAC</th><th>版本</th><th>来源</th></tr></thead>
         <tbody></tbody>
       </table>
-      <h3>进行中的探测</h3>
+      <h3>进行中的探测 / 核查</h3>
       <table class="probe-table">
-        <thead><tr><th>IP</th><th>版本</th><th>等待查询数</th><th>广播已发</th></tr></thead>
+        <thead><tr><th>IP</th><th>版本</th><th>等待数</th><th>广播已发</th><th>核查收集 MAC</th></tr></thead>
         <tbody></tbody>
       </table>
     </div>
@@ -118,7 +169,18 @@
   </section>
 
   <section class="card">
-    <h2>查询结果（每笔查询的 MAC / 超时、耗时）</h2>
+    <h2>ARP 核查结果（实收 MAC / 冲突判定，均不写绑定表）</h2>
+    <table id="audit-table">
+      <thead>
+        <tr><th>核查 ID</th><th>VNI</th><th>IP</th><th>判定</th><th>实收 MAC</th>
+        <th>发起时表内 MAC</th><th>耗时(ms)</th><th>时限(ms)</th><th>共用广播</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>普通查询结果（每笔查询的 MAC / 超时、耗时）</h2>
     <table id="query-table">
       <thead>
         <tr><th>查询 ID</th><th>VNI</th><th>IP</th><th>结果</th><th>MAC</th>

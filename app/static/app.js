@@ -38,6 +38,7 @@ function populateSelectors() {
   const allIps = new Set();
   Object.values(state.hosts).forEach(entries =>
     Object.keys(entries).forEach(ip => allIps.add(ip)));
+  allIps.add(state.audit_host.ip);
   $('#ip-list').innerHTML = [...allIps].map(ip => `<option value="${ip}">`).join('');
   syncRebindIps();
 }
@@ -62,6 +63,14 @@ function fillConfig() {
   });
 }
 
+function renderAuditHost() {
+  const h = state.audit_host;
+  $('#audit-host-loc').value = `VNI ${h.vni} / ${h.ip}`;
+  const macInput = $('#audit-host-mac');
+  if (document.activeElement !== macInput) macInput.value = h.mac;
+  $('#audit-host-attached').value = String(h.attached);
+}
+
 function renderVniCards() {
   $$('.vni-card').forEach(card => {
     const vni = card.dataset.vni;
@@ -70,6 +79,8 @@ function renderVniCards() {
     $('.proxied', card).textContent = c.proxied;
     $('.timeouts', card).textContent = c.timeouts;
     $('.stale', card).textContent = c.stale_discarded;
+    $('.audits', card).textContent = c.audits;
+    $('.conflicts', card).textContent = c.conflicts;
 
     const rows = Object.entries(state.tables[vni] || {}).map(([ip, b]) =>
       `<tr><td>${ip}</td><td>${b.mac}</td><td>v${b.version}</td><td>${b.source}</td></tr>`);
@@ -78,10 +89,30 @@ function renderVniCards() {
 
     const probes = Object.entries(state.probes[vni] || {}).map(([ip, p]) =>
       `<tr><td>${ip}</td><td>v${p.version}</td><td>${p.waiters}</td>
-       <td>${p.broadcast_sent ? '是' : '否（抑制窗口内）'}</td></tr>`);
+       <td>${p.broadcast_sent ? '是' : '否（抑制窗口内）'}</td>
+       <td>${p.audit_macs.length ? p.audit_macs.join('<br>') : '—'}</td></tr>`);
     $('.probe-table tbody', card).innerHTML =
-      probes.join('') || '<tr><td colspan="4" style="color:var(--muted)">无</td></tr>';
+      probes.join('') || '<tr><td colspan="5" style="color:var(--muted)">无</td></tr>';
   });
+}
+
+function renderAudits() {
+  const label = {
+    conflict: '冲突（两个不同 MAC）',
+    single: '单个 MAC',
+    no_reply: '无回包',
+  };
+  const rows = state.audits.slice().reverse().map(a => `
+    <tr>
+      <td>${a.audit_id}</td><td>${a.vni}</td><td>${a.ip}</td>
+      <td><span class="tag audit-${a.status}">${label[a.status] || a.status}</span></td>
+      <td>${a.macs.length ? a.macs.join('<br>') : '—'}</td>
+      <td>${a.table_mac_at_start || '—'}</td>
+      <td>${a.elapsed_ms}</td><td>${a.timeout_ms}</td>
+      <td>${a.shared_probe ? '是' : '否'}</td>
+    </tr>`);
+  $('#audit-table tbody').innerHTML = rows ||
+    '<tr><td colspan="9" style="color:var(--muted)">暂无核查</td></tr>';
 }
 
 function renderQueries() {
@@ -117,7 +148,9 @@ async function refresh() {
       populateSelectors();
       fillConfig();
     }
+    renderAuditHost();
     renderVniCards();
+    renderAudits();
     renderQueries();
     renderTimeline();
   } catch (err) {
@@ -131,6 +164,22 @@ $('#form-config').addEventListener('submit', async ev => {
   try {
     await api('/api/config', body);
     toast('设置已生效');
+    refresh();
+  } catch (err) { toast(err.message, false); }
+});
+
+$('#form-audit-host').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const body = Object.fromEntries(new FormData(ev.target).entries());
+  body.attached = body.attached === 'true';
+  if (body.reply_delay_ms === '') delete body.reply_delay_ms;
+  if (body.mac === '') delete body.mac;
+  try {
+    const data = await api('/api/audit-host', body);
+    const h = data.audit_host;
+    toast(`样例主机已更新：MAC ${h.mac}，延迟 ${h.reply_delay_ms}ms，` +
+          (h.attached ? '已接入' : '已断开'));
+    ev.target.elements.reply_delay_ms.value = '';
     refresh();
   } catch (err) { toast(err.message, false); }
 });
@@ -179,6 +228,33 @@ $('#form-query').addEventListener('submit', async ev => {
     toast(`查询完成：${n} 笔，超时 ${timeouts} 笔`);
     refresh();
   } catch (err) { toast(err.message, false); }
+});
+
+$('#form-audit').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const body = Object.fromEntries(new FormData(ev.target).entries());
+  body.vni = Number(body.vni);
+  if (body.timeout_ms === '') delete body.timeout_ms;
+  if (body.sample_delay_ms === '') delete body.sample_delay_ms;
+  const btn = ev.target.querySelector('button');
+  btn.disabled = true;
+  btn.textContent = '核查进行中（等待时限结束）…';
+  try {
+    const data = await api('/api/audit', body);
+    const a = data.audit;
+    const msg = {
+      conflict: `核查完成：发现冲突，MAC = ${a.macs.join(' / ')}`,
+      single: `核查完成：仅收到 1 个 MAC ${a.macs[0]}`,
+      no_reply: '核查完成：时限内无回包',
+    }[a.status];
+    toast(msg, a.status !== 'conflict');
+    refresh();
+  } catch (err) {
+    toast(err.message, false);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '发起核查（阻塞至时限结束）';
+  }
 });
 
 $('#btn-reset').addEventListener('click', async () => {

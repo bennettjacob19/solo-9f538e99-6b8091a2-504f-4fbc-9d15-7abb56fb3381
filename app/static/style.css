@@ -87,6 +87,8 @@ button.danger { background: var(--red); color: #450a0a; }
 .hint { color: var(--muted); font-size: 12px; margin: 10px 0 0; }
 
 .stat-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 8px; }
+.stat-row.stat-row-6 { grid-template-columns: repeat(6, 1fr); }
+.card.highlight { border-color: var(--amber); }
 .stat-row div {
   background: #0b1220;
   border: 1px solid var(--line);
@@ -104,6 +106,9 @@ th { color: var(--muted); font-weight: 600; }
 .tag { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
 .tag.hit, .tag.proxied { background: rgba(52, 211, 153, .15); color: var(--green); }
 .tag.timeout { background: rgba(248, 113, 113, .15); color: var(--red); }
+.tag.audit-conflict { background: rgba(248, 113, 113, .2); color: var(--red); }
+.tag.audit-single { background: rgba(52, 211, 153, .15); color: var(--green); }
+.tag.audit-no_reply { background: rgba(148, 163, 184, .15); color: var(--muted); }
 
 #timeline {
   max-height: 320px;
@@ -116,6 +121,7 @@ th { color: var(--muted); font-weight: 600; }
 #timeline .ev.leaf .m { color: var(--green); }
 #timeline .ev.host .m { color: var(--amber); }
 #timeline .ev.network .m { color: var(--accent); }
+#timeline .ev.audit .m { color: #c084fc; }
 #timeline .ev.system .m { color: var(--muted); }
 
 #toast {
