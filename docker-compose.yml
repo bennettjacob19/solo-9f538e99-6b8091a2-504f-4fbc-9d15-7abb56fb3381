@@ -1,0 +1,8 @@
+services:
+  vxlan-arp-drill:
+    build: .
+    image: vxlan-arp-drill:latest
+    container_name: vxlan-arp-drill
+    ports:
+      - "8080:8080"
+    restart: unless-stopped

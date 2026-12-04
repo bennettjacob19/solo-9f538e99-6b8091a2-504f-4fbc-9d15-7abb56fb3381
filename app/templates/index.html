@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VXLAN 叶交换机 ARP 代答演练</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header>
+  <h1>VXLAN 叶交换机 ARP 代答演练台</h1>
+  <div class="sub">两个 VNI（{{ vnis|join(' / ') }}）· 每 VNI 独立绑定表与广播计数 · 同地址并发查询合并为一次广播探测</div>
+  <button id="btn-reset" class="danger">重置演练环境</button>
+</header>
+
+<main>
+  <section class="grid">
+    <div class="card">
+      <h2>① 时延与时限设置（毫秒）</h2>
+      <form id="form-config" class="form-grid">
+        <label>每笔 ARP 查询时限
+          <input name="query_timeout_ms" type="number" min="1" max="10000" required>
+        </label>
+        <label>绑定通告送达延迟
+          <input name="ad_delay_ms" type="number" min="0" max="10000" required>
+        </label>
+        <label>广播应答送达延迟
+          <input name="reply_delay_ms" type="number" min="0" max="10000" required>
+        </label>
+        <label>广播抑制窗口（等通告的时间）
+          <input name="holdoff_ms" type="number" min="0" max="10000" required>
+        </label>
+        <button type="submit">应用设置</button>
+      </form>
+      <p class="hint">抑制窗口内收到有效通告则不发广播、直接代答；窗口结束才泛洪一次 ARP 广播。</p>
+    </div>
+
+    <div class="card">
+      <h2>② 内网 IP 改绑到新主机</h2>
+      <form id="form-rebind" class="form-grid">
+        <label>VNI
+          <select name="vni" class="vni-select"></select>
+        </label>
+        <label>主机地址
+          <select name="ip" class="ip-select"></select>
+        </label>
+        <label>新 MAC（如 02:00:0a:00:0a:99）
+          <input name="mac" placeholder="02:00:0a:00:0a:99" required>
+        </label>
+        <button type="submit">改绑并发出绑定通告</button>
+      </form>
+      <p class="hint">改绑立即更新远端主机版本号，通告按“通告延迟”送达；旧版本的迟到通告/应答会被丢弃。</p>
+    </div>
+
+    <div class="card">
+      <h2>③ 注入无偿 ARP 通告（GARP，验证广播前代答）</h2>
+      <form id="form-ad" class="form-grid">
+        <label>VNI
+          <select name="vni" class="vni-select"></select>
+        </label>
+        <label>主机地址
+          <select name="ip" class="ip-select"></select>
+        </label>
+        <label>通告 MAC（留空用主机当前 MAC）
+          <input name="mac" placeholder="留空 = 当前绑定 MAC">
+        </label>
+        <label>版本（留空用当前版本；填旧版本可验证丢弃）
+          <input name="version" type="number" min="0" placeholder="当前版本">
+        </label>
+        <button type="submit">注入通告（按通告延迟送达）</button>
+      </form>
+      <p class="hint">在查询的抑制窗口内送达的有效通告会让叶交换机取消广播、直接代答。</p>
+    </div>
+
+    <div class="card">
+      <h2>④ 发起 ARP 查询</h2>
+      <form id="form-query" class="form-grid">
+        <label>VNI
+          <select name="vni" class="vni-select"></select>
+        </label>
+        <label>目标 IP（可手填未知地址测试超时）
+          <input name="ip" list="ip-list" placeholder="10.0.10.42" required>
+          <datalist id="ip-list"></datalist>
+        </label>
+        <label>本笔时限（留空用全局设置）
+          <input name="timeout_ms" type="number" min="1" max="10000" placeholder="默认">
+        </label>
+        <label>并发相同查询数（验证合并广播）
+          <input name="count" type="number" min="1" max="20" value="1">
+        </label>
+        <button type="submit">发送查询</button>
+      </form>
+    </div>
+  </section>
+
+  <section class="grid">
+    {% for vni in vnis %}
+    <div class="card vni-card" data-vni="{{ vni }}">
+      <h2>VNI {{ vni }} 叶交换机状态</h2>
+      <div class="stat-row">
+        <div><b class="stat broadcasts">-</b><span>ARP 广播次数</span></div>
+        <div><b class="stat proxied">-</b><span>代答次数</span></div>
+        <div><b class="stat timeouts">-</b><span>超时次数</span></div>
+        <div><b class="stat stale">-</b><span>丢弃旧报文</span></div>
+      </div>
+      <h3>本地绑定表（仅本 VNI 可查）</h3>
+      <table class="bind-table">
+        <thead><tr><th>IP</th><th>MAC</th><th>版本</th><th>来源</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <h3>进行中的探测</h3>
+      <table class="probe-table">
+        <thead><tr><th>IP</th><th>版本</th><th>等待查询数</th><th>广播已发</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    {% endfor %}
+  </section>
+
+  <section class="card">
+    <h2>查询结果（每笔查询的 MAC / 超时、耗时）</h2>
+    <table id="query-table">
+      <thead>
+        <tr><th>查询 ID</th><th>VNI</th><th>IP</th><th>结果</th><th>MAC</th>
+        <th>版本</th><th>耗时(ms)</th><th>时限(ms)</th><th>共用探测</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>事件时间线</h2>
+    <div id="timeline"></div>
+  </section>
+</main>
+
+<div id="toast"></div>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
